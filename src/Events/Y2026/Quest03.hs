@@ -1,6 +1,7 @@
 module Events.Y2026.Quest03 where
 
 import Common
+import Control.Parallel.Strategies (parMap, rseq)
 import Data.Char (digitToInt)
 import Data.List (find)
 import Data.Maybe (catMaybes, isNothing)
@@ -12,32 +13,32 @@ quest03 :: String -> IO (Int, Int, Int)
 quest03 = getInput 2026 3 part12 part12 part3
 
 part12 :: String -> Int
-part12 = sum . parseInput
-  where
-    parseInput = parse (p `P.sepBy` P.endOfLine)
-      where
-        p = uncurry calculateVote <$> pFormat "ISO"
+part12 = sum . parMap rseq calculateVote . parseInput
 
 part3 :: String -> Int
-part3 = sum . parseInput
+part3 = sum . parMap rseq go . parseInput
   where
-    parseInput = catMaybes <$> parse (p `P.sepBy` P.endOfLine)
-    p = do
-      (i, j) <- pFormat "ISO2"
-      let k = read j :: Int
-      let v = calculateVote i j
-      let r = find ((== v) . calculateVote i . show) [0 .. (k - 1)]
-      pure $ if isNothing r then Just v else Nothing
+    go (i, j) = case r of
+      Nothing -> v
+      Just _ -> 0
+      where
+        k = read j :: Int
+        v = calculateVote (i, j)
+        r = find ((== v) . calculateVote . (i,) . show) [(v - 1) .. (k - 1)]
 
-calculateVote :: String -> String -> Int
-calculateVote i j = sum $ zipWith (*) i' j'
+calculateVote :: (String, String) -> Int
+calculateVote (i, j) = sum $ zipWith (*) i' j'
   where
     i' = zipWith (^) (map digitToInt $ take (length j) $ cycle $ reverse i) [0 ..]
     j' = map digitToInt $ reverse j
 
-pFormat :: String -> Parser (String, String)
-pFormat s = do
-  P.string s
+parseInput :: String -> [(String, String)]
+parseInput = parse (pFormat `P.sepBy` P.endOfLine)
+
+pFormat :: Parser (String, String)
+pFormat = do
+  P.string "ISO"
+  P.optional (P.char '2')
   P.char '-'
   i <- P.many1 P.digit <* P.space
   j <- P.many1 P.digit
