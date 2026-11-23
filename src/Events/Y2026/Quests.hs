@@ -51,8 +51,8 @@ import Events.Y2026.Quest19 (quest19)
 import Events.Y2026.Quest20 (quest20)
 import GetInputs (downloadNotes, submitAnswer)
 import System.Directory (doesFileExist)
-import System.TimeIt (timeIt)
 import Text.Printf (printf)
+import TimeQuest (timeQuest)
 
 quests =
   [ fmap makeSolution . quest01,
@@ -85,7 +85,7 @@ runQuest quest = do
   when pathExists do
     contents <- readFile path
 
-    when (contents /= "") $ timeIt do
+    when (contents /= "") $ timeQuest do
       putStrLn $ replicate 80 '-'
       putStrLn $ "Quest: " ++ show quest
       putStrLn ""

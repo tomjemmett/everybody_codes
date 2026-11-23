@@ -79,6 +79,7 @@ library
     Stories.S2.Quests
     Stories.S3.Quests
     Stories.S4.Quests
+    TimeQuest
 
   other-modules:
     Common

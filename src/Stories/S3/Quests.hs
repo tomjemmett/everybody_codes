@@ -17,8 +17,8 @@ import Stories.S3.Quest01 (quest01)
 import Stories.S3.Quest02 (quest02)
 import Stories.S3.Quest03 (quest03)
 import System.Directory (doesFileExist)
-import System.TimeIt (timeIt)
 import Text.Printf (printf)
+import TimeQuest (timeQuest)
 
 quests =
   [ fmap makeSolution . quest01,
@@ -31,7 +31,7 @@ runQuest quest = do
   let d = quests !! pred quest
   contents <- readFile (createPath "sample" 3 quest 1)
 
-  when (contents /= "") $ timeIt do
+  when (contents /= "") $ timeQuest do
     putStrLn $ replicate 80 '-'
     putStrLn $ "Quest: " ++ show quest
     putStrLn ""
