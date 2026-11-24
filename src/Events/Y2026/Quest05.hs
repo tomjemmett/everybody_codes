@@ -1,102 +1,151 @@
 module Events.Y2026.Quest05 where
 
 import Common
-import Control.Monad (forM_, guard, when)
-import Control.Monad.State
-import Data.HashMap.Strict qualified as M
+import Control.Monad (filterM, forM, forM_, guard)
+import Control.Monad.ST
+import Control.Monad.State.Strict
+import Control.Monad.Trans.Class (lift)
 import Data.List (nub)
+import Data.Massiv.Array qualified as A
+import Data.Massiv.Array.Mutable qualified as MA
+import Data.Maybe (catMaybes)
 import ECSolution (getInput)
-import Text.Parsec qualified as P
-import Text.Parsec.String (Parser)
+
+type Point = A.Ix2
+
+type Grid = A.Array A.U Point Char
+
+type GridM s = StateT (A.MArray s A.U Point Char) (ST s)
 
 quest05 :: String -> IO (Int, Int, Int)
 quest05 = getInput 2026 5 part1 part2 part3
 
-solve :: (M.HashMap Point2d Char -> M.HashMap Point2d Char) -> Char -> String -> Int
-solve f c = M.size . M.filter (== c) . f . parseInput
+solve :: (Grid -> Grid) -> Char -> String -> Int
+solve f c = countTrue (== c) . A.toList . f . parseInput
 
 part1 :: String -> Int
 part1 = solve getLand '#'
 
 part2 :: String -> Int
-part2 = solve getSand '#'
+part2 = solve getSand '='
 
 part3 :: String -> Int
 part3 = solve getTrees '@'
 
-parseInput :: String -> M.HashMap Point2d Char
-parseInput input = M.fromList do
-  (row, line) <- zip [0 ..] $ lines input
-  (col, v) <- zip [0 ..] line
-  pure ((row, col), v)
+parseInput :: String -> Grid
+parseInput = A.fromLists' A.Seq . lines
 
-getLand :: M.HashMap Point2d Char -> M.HashMap Point2d Char
-getLand grid = execState (go $ point2dNeighboursDiags start) grid'
+getLand :: Grid -> Grid
+getLand grid = runST $ do
+  g <- A.thawS grid
+  MA.writeM g s '#'
+  evalStateT (run sz (/= '#') (/= '0') '#' start) g
+  grid' <- A.freezeS g
+  pure $ A.computeAs A.U $ A.map (\c -> if c `elem` "01" then '.' else c) grid'
   where
-    (maxRow, maxCol) = maximum $ M.keys grid
-    start = (maxRow `div` 2, maxCol `div` 2)
-    grid' = M.insert start '#' grid
+    sz@(A.Sz2 rows cols) = A.size grid
+    s = A.Ix2 (rows `div` 2) (cols `div` 2)
+    start = point8Neighbours sz s
 
-getSand :: M.HashMap Point2d Char -> M.HashMap Point2d Char
-getSand grid = execState (go starts) initialSand
+getSand :: Grid -> Grid
+getSand grid = runST $ do
+  g <- A.thawS land
+  forM_ initialShore $ \p -> MA.writeM g p '='
+  evalStateT (run sz (== '#') (/= '#') '=' start) g
+  A.freezeS g
   where
+    sz@(A.Sz2 rows cols) = A.size grid
     land = getLand grid
-    gridLand = M.filter (== '#') land
-    points = M.keys gridLand
-    initialSand = M.fromList do
-      p <- points
-      let n = point2dNeighboursDiags p
-      let isSand = not $ all (`M.member` gridLand) n
-      pure (p, if isSand then '#' else '0')
-    starts = do
-      p <- points
-      let n = point2dNeighboursDiags p
-      guard $ any (\q -> M.lookupDefault '.' q initialSand == '0') n
+    initialShore =
+      [ p
+      | r <- [0 .. rows - 1],
+        c <- [0 .. cols - 1],
+        let p = A.Ix2 r c,
+        (land A.! p) == '#',
+        (< 8) $ countTrue (== '#') $ map (land A.!) $ point8Neighbours sz p
+      ]
+    start =
+      nub
+        [ n
+        | p <- initialShore,
+          n <- point8Neighbours sz p,
+          (land A.! n) == '#'
+        ]
+
+run :: A.Sz Point -> (Char -> Bool) -> (Char -> Bool) -> Char -> [Point] -> GridM s ()
+run sz a b c = go
+  where
+    go :: [Point] -> GridM s ()
+    go [] = pure ()
+    go ps = do
+      g <- get
+      ps' <- catMaybes <$> forM ps canChange
+      forM_ ps' $ \(p, _) -> MA.writeM g p c
+      candidates <- filterM (fmap a . lift . MA.readM g) (concatMap snd ps')
+      go $ nub candidates
+    canChange p = do
+      g <- get
+      let neighbours = point8Neighbours sz p
+      s <- countTrue b <$> forM neighbours (lift . MA.readM g)
+      if s < 5
+        then pure Nothing
+        else pure $ Just (p, neighbours)
+
+getTrees :: Grid -> Grid
+getTrees grid = runST $ do
+  g <- A.thawS s
+  evalStateT (start >> grow >> grow) g
+  A.freezeS g
+  where
+    s = getSand grid
+    sz@(A.Sz2 rows cols) = A.size grid
+    initialLand = do
+      r <- [0 .. rows - 1]
+      c <- [0 .. cols - 1]
+      let p = A.Ix2 r c
+      guard $ (s A.! p) == '#'
       pure p
 
-getTrees :: M.HashMap Point2d Char -> M.HashMap Point2d Char
-getTrees grid = states !! 2
-  where
-    states = iterate (execState growTrees) start
-    sand = getSand grid
-    points = M.keys sand
-    initialTrees = M.fromList do
-      p <- points
-      guard $
-        all (\q -> M.lookupDefault '#' q sand /= '#') $
-          nub
-            [ j
-            | i <- point2dNeighboursDiags p,
-              j <- point2dNeighbours i,
-              j /= p
-            ]
-      pure (p, '@')
-    start = M.union initialTrees sand
-    growTrees :: State (M.HashMap Point2d Char) ()
-    growTrees = do
+    start :: GridM s ()
+    start = do
       g <- get
-      let candidates = M.keys $ M.filter (== '0') g
-      forM_ candidates $ \p -> do
-        let n = point2dNeighboursDiags p
-        let vt = countTrue (\q -> g M.!? q == Just '@') n
-        let vs = countTrue (\q -> g M.!? q == Just '#') n
-        when (vt >= 4 && vs == 0) $ modify $ M.insert p '@'
+      t <- forM initialLand $ \p -> do
+        let ns = point20Neighbours sz p
+        n <- all (== '#') <$> traverse (lift . MA.readM g) ns
 
-go :: [Point2d] -> State (M.HashMap Point2d Char) ()
-go [] = pure ()
-go (p : ps) = do
-  g <- get
-  if g M.! p /= '#'
-    then do
-      ps' <- do
-        let n = filter (`M.member` g) $ point2dNeighboursDiags p
-        let v = countTrue (\q -> M.lookupDefault '0' q g /= '0') n
-        if v >= 5
-          then do
-            modify $ M.insert p '#'
-            pure $ filter (\q -> g M.! q /= '#') n
-          else
-            pure []
-      go (ps ++ ps')
-    else
-      go ps
+        if n
+          then pure (Just p)
+          else pure Nothing
+      forM_ (catMaybes t) $ \p -> MA.writeM g p '@'
+
+    grow :: GridM s ()
+    grow = do
+      g <- get
+      t <- forM initialLand $ \p -> do
+        ns <- traverse (lift . MA.readM g) $ point8Neighbours sz p
+        let vt = countTrue (== '@') ns
+        let vs = countTrue (== '=') ns
+
+        if vt >= 4 && vs == 0
+          then pure (Just p)
+          else pure Nothing
+      forM_ (catMaybes t) $ \p -> MA.writeM g p '@'
+
+point8Neighbours :: A.Sz Point -> Point -> [Point]
+point8Neighbours sz (A.Ix2 r c) = do
+  dr <- [-1 .. 1]
+  dc <- [-1 .. 1]
+  guard $ (dr, dc) /= (0, 0)
+  let p = A.Ix2 (r + dr) (c + dc)
+  guard $ A.isSafeIndex sz p
+  pure p
+
+point20Neighbours :: A.Sz Point -> Point -> [Point]
+point20Neighbours sz (A.Ix2 r c) = do
+  dr <- [-2 .. 2]
+  dc <- [-2 .. 2]
+  guard $ (dr, dc) /= (0, 0)
+  guard $ abs dr + abs dc < 4
+  let p' = A.Ix2 (r + dr) (c + dc)
+  guard $ A.isSafeIndex sz p'
+  pure p'
