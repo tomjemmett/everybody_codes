@@ -24,11 +24,11 @@ parseInput = fmap (M.fromListWith (++) . concat) . parse (p `P.sepBy` P.endOfLin
     number = read <$> P.many1 P.digit
 
 getChecksum :: M.HashMap Int [Int] -> Int
-getChecksum = read . reverse . concat . go
+getChecksum = go
   where
-    go :: M.HashMap Int [Int] -> [String]
-    go m | M.null m = []
-    go m = show v : go m'
+    go :: M.HashMap Int [Int] -> Int
+    go m | M.null m = 0
+    go m = v + 10 * go m'
       where
         v = head $ M.keys $ M.filter (== []) m
         m' = M.map (filter (/= v)) $ M.delete v m
